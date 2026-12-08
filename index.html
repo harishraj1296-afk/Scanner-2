@@ -78,7 +78,7 @@ button,select,input{font:inherit;color:inherit}
 <div class="prog"><b id="pbar"></b></div>
 <div id="status"></div>
 <div class="opts">
-<label>Language <select id="lang"><option value="eng">English</option><option value="eng+tam">English + Tamil</option></select></label>
+<label>Language <select id="lang"><option value="eng+tam">English + Tamil</option><option value="eng">English only (faster)</option></select></label>
 <label><input type="checkbox" id="fillEmpty" checked> Scan more pages into the same person</label>
 </div>
 </section>
@@ -158,7 +158,9 @@ function parse(text){
     if(mm&&!out.aad){out.aad='XXXX XXXX '+mm[1];out.aadSc=1}
     const re=/(?<!\d[ \-]?)([2-9]\d{3})[ \-]?(\d{4})[ \-]?(\d{4})(?![ \-]?\d)/g;let m;
     while((m=re.exec(l))){
-      const n=m[1]+m[2]+m[3];seen.add(n);
+      const n=m[1]+m[2]+m[3];
+      if(!/[ \-]/.test(m[0])&&(/^33/.test(n)||isRation)){if(out.ratSc<3){out.rat=n;out.ratSc=3}continue}
+      seen.add(n);
       const ok=verhoeff(n);let sc=(ok?3:0)+(/[ \-]/.test(m[0])?1:0);
       if(/aadha|aadhar|ஆதார்|आधार|\bUID/i.test((lines[i-1]||'')+' '+l))sc+=2;
       if(sc>out.aadSc||(sc===out.aadSc&&ok&&!out.aadOk)){out.aad=fmtA(n);out.aadSc=sc;out.aadOk=ok}
@@ -180,7 +182,7 @@ function parse(text){
   // Name
   lines.forEach((l,i)=>{
     if(out.nameSc>=3||REL.test(l))return;
-    const m=l.match(/(?:^|\b)(?:name of (?:the )?head of (?:the )?family|head of (?:the )?family(?:'s)? name|name|பெயர்|head of (?:the )?family|குடும்பத்?\s?தலைவர்(?:\s?பெயர்)?|card\s?holder)\s*[:\-.]?\s*(.*)$/i);
+    const m=l.match(/(?:^|[^A-Za-z])(?:name of (?:the )?head of (?:the )?family|head of (?:the )?family(?:'s)? name|குடும்ப\S*\s*தலைவ\S*(?:\s*பெயர்\S*)?|name|பெயர்\S*|head of (?:the )?family|card\s?holder)\s*[:\-.;]?\s*(.*)$/i);
     if(!m)return;
     const cand=m[1]&&looksName(m[1])?m[1]:(lines[i+1]&&!REL.test(lines[i+1])&&looksName(lines[i+1])?lines[i+1]:null);
     if(cand){out.name=cleanName(cand);out.nameSc=3}
@@ -188,6 +190,10 @@ function parse(text){
   if(!out.name){
     const bi=lines.findIndex(l=>/DOB|D\.O\.B|date of birth|year of birth|\bYOB|பிறந்த|जन्म/i.test(l));
     if(bi>0)for(let k=bi-1;k>=Math.max(0,bi-3);k--){const l=lines[k];if(looksName(l)&&/[A-Za-z]{3}/.test(l)&&!REL.test(l)){out.name=cleanName(l);out.nameSc=2;break}}
+  }
+  if(!out.name){
+    const si=lines.findIndex(l=>/^\s*[SDWC]\s?\/\s?O\b/i.test(l));
+    if(si>0)for(let k=si-1;k>=Math.max(0,si-2);k--){const l=lines[k];if(looksName(l)&&/[A-Za-z]{3}/.test(l)){out.name=cleanName(l);out.nameSc=2;break}}
   }
   return out;
 }
@@ -215,13 +221,22 @@ function prep(src,w,h){
   const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){const v=(g[i]-lo)*r;a[i*4]=a[i*4+1]=a[i*4+2]=v}
   x.putImageData(d,0,0);return c;
 }
+function rotate(src,deg){const c=document.createElement('canvas');c.width=src.height;c.height=src.width;const x=c.getContext('2d');x.translate(c.width/2,c.height/2);x.rotate(deg*Math.PI/180);x.drawImage(src,-src.width/2,-src.height/2);return c}
 async function run(canvas){
   if(busy)return;busy=true;$('vf').classList.add('busy');lock(true);
   try{
     const w=await getWorker($('lang').value);
-    const {data}=await w.recognize(canvas);
-    $('raw').textContent=data.text||'(no text found)';
-    apply(parse(data.text||''));
+    let best=null;
+    for(const deg of [0,90,270]){
+      if(deg)setP(0,'Nothing clear yet — trying the page turned '+(deg===90?'right':'left')+'…');
+      const {data}=await w.recognize(deg?rotate(canvas,deg):canvas);
+      const r=parse(data.text||'');
+      const sc=(r.aad?2:0)+(r.rat?2:0)+(r.name?1:0)+(data.confidence||0)/100;
+      if(!best||sc>best.sc)best={sc,r,text:data.text||''};
+      if((r.aad||r.rat)&&(data.confidence||0)>50)break;
+    }
+    $('raw').textContent=best.text||'(no text found)';
+    apply(best.r);
     setP(1,'Done. Check the details below and correct anything wrong.');
   }catch(e){setP(0,'Could not read: '+(e&&e.message||e)+' — if this keeps happening, open the app from its web link in Chrome.')}
   finally{busy=false;$('vf').classList.remove('busy');lock(false)}
@@ -236,15 +251,15 @@ function setField(id,tagId,val,label,cls){
 }
 function apply(r){
   setField('fName','tName',r.name,r.nameSc>=3?'from “Name” label':'best guess — check',r.nameSc>=3?'ok':'warn');
-  setField('fAad','tAad',r.aad,r.aad&&r.aad.startsWith('XXXX')?'masked on card':(r.aadOk?'checksum valid ✓':'checksum failed — check digits'),r.aadOk?'ok':'warn');
+  setField('fAad','tAad',r.aad,r.aad&&r.aad.startsWith('XXXX')?'masked on card':(r.aadOk?'checksum ✓':'please verify with card'),r.aadOk?'ok':'warn');
   setField('fRat','tRat',r.rat,r.ratSc>=3?'from card-number label':'best guess — check',r.ratSc>=3?'ok':'warn');
   $('chips').innerHTML=r.other.map(n=>`<span class="chip">${esc(n)}<button data-n="${esc(n)}" data-t="fAad">Aadhaar</button><button data-n="${esc(n)}" data-t="fRat">Ration</button></span>`).join('');
   $('otherWrap').hidden=!r.other.length;
 }
 $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n;
-  if(b.dataset.t==='fAad'){$('fAad').value=n.length===12?fmtA(n):n;const ok=n.length===12&&verhoeff(n);$('tAad').textContent=ok?'checksum valid ✓':'not a valid Aadhaar checksum';$('tAad').className='tag '+(ok?'ok':'warn')}
+  if(b.dataset.t==='fAad'){$('fAad').value=n.length===12?fmtA(n):n;const ok=n.length===12&&verhoeff(n);$('tAad').textContent=ok?'checksum ✓':'please verify with card';$('tAad').className='tag '+(ok?'ok':'warn')}
   else{$('fRat').value=n;$('tRat').textContent='picked by you';$('tRat').className='tag ok'}});
-$('fAad').addEventListener('input',()=>{const n=$('fAad').value.replace(/\D/g,'');if(n.length===12){const ok=verhoeff(n);$('tAad').textContent=ok?'checksum valid ✓':'checksum failed — check digits';$('tAad').className='tag '+(ok?'ok':'warn')}else{$('tAad').textContent=n.length?n.length+' of 12 digits':'';$('tAad').className='tag warn'}});
+$('fAad').addEventListener('input',()=>{const n=$('fAad').value.replace(/\D/g,'');if(n.length===12){const ok=verhoeff(n);$('tAad').textContent=ok?'checksum ✓':'please verify with card';$('tAad').className='tag '+(ok?'ok':'warn')}else{$('tAad').textContent=n.length?n.length+' of 12 digits':'';$('tAad').className='tag warn'}});
 const clearForm=()=>{['fName','fAad','fRat'].forEach(i=>$(i).value='');['tName','tAad','tRat'].forEach(i=>$(i).textContent='');$('otherWrap').hidden=true};
 $('clearBtn').onclick=clearForm;
 
