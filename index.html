@@ -34,23 +34,14 @@ button,select,input{font:inherit;color:inherit}
 <div class="wrap">
 <header style="margin-bottom:14px">
 <h1>ID Card Scanner</h1>
-<p class="note">Point at Aadhaar cards, ration cards or any page. Text is read on this phone — photos are not uploaded.</p>
+<p class="note">Point at an Aadhaar card, ration card or ID card. Text is read on this phone — photos are not uploaded.</p>
 </header>
-<style>
-.tabs{display:flex;gap:6px;background:var(--plane);padding:4px;border-radius:12px;margin-bottom:12px}
-.tab{flex:1;min-height:44px;border:0;border-radius:9px;background:none;font:inherit;font-weight:500;cursor:pointer;color:var(--mute)}
-.tab.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.18)}
-</style>
-<div class="tabs" role="tablist"><button class="tab on" data-m="live" role="tab">Live capture</button><button class="tab" data-m="form" role="tab">Card form</button></div>
+
 
 <style>
 .vf{position:relative;aspect-ratio:4/3;background:#111;border-radius:14px;overflow:hidden}
 .vf video,.vf img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .vf img{object-fit:contain;background:#111}
-.vf{transition:box-shadow .2s}.vf.flash{box-shadow:0 0 0 5px var(--y)}
-.lbadge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.65);color:#fff;border-radius:20px;padding:4px 12px;font-size:13px}
-.lbadge b{color:#ff4a3d}
-.ltxt{position:absolute;left:8px;right:8px;bottom:8px;max-height:40%;overflow:hidden;background:rgba(0,0,0,.62);color:#fff;font-size:12px;line-height:1.35;border-radius:8px;padding:6px 8px;white-space:pre-wrap}
 .frame{position:absolute;inset:9% 7%;pointer-events:none}
 .frame i{position:absolute;width:34px;height:34px;border:4px solid var(--y)}
 .frame i:nth-child(1){top:0;left:0;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
@@ -76,12 +67,8 @@ button,select,input{font:inherit;color:inherit}
 <div class="empty" id="empty">Tap <b>&nbsp;Take photo&nbsp;</b> to open the camera.<br>Hold the card flat, fill the yellow frame, avoid glare.</div>
 <div class="frame"><i></i><i></i><i></i><i></i></div>
 <div class="sweep"></div>
-<div class="lbadge" id="liveBadge" hidden><b>●</b> <span id="liveTxt">Live</span></div>
-<div class="ltxt" id="lastTxt" hidden></div>
 </div>
 <div class="bar">
-<button class="btn pri" id="startBtn">Start</button>
-<button class="btn pri" id="stopBtn" hidden style="background:#141414;color:#fff">Stop</button>
 <button class="btn pri" id="scanBtn" hidden>Scan now</button>
 <button class="btn pri" id="photoBtn">Take photo</button>
 <button class="btn" id="upBtn">Upload image</button>
@@ -112,23 +99,7 @@ button,select,input{font:inherit;color:inherit}
 details{margin-top:6px;font-size:14px}
 details pre{white-space:pre-wrap;background:var(--plane);padding:10px;border-radius:8px;max-height:260px;overflow:auto;font-size:13px}
 </style>
-<section class="card" id="liveSec">
-<style>
-.cap{border-bottom:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px}
-.cap .meta{font-size:13px;color:var(--mute)}
-.cap .nums{font-size:14px;font-variant-numeric:tabular-nums;margin-top:2px}
-.cap pre{margin:4px 0 0;white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.4;max-height:5.7em;overflow:hidden}
-.cap button{border:0;background:none;color:var(--mute);min-height:44px;cursor:pointer;font-size:16px}
-</style>
-<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><h2>Captured pages <span id="capCount" class="note"></span></h2>
-<label class="note"><input type="checkbox" id="autoSkip" checked> Skip repeats</label></div>
-<div id="capList"></div>
-<div class="bar"><button class="btn" id="capCopy">Copy table (paste in Excel)</button><button class="btn" id="capDl" hidden>Download Excel (CSV)</button><button class="btn" id="capWipe">Delete all</button></div>
-<p class="note" id="capMsg"></p>
-<textarea id="capArea" hidden style="width:100%;height:120px;margin-top:8px"></textarea>
-<p class="note" style="margin-top:10px">Saved only in this browser on this phone. Send the Excel file here and I can sort it into one row per person.</p>
-</section>
-<div id="formSec" hidden>
+
 <section class="card">
 <h2>Details found <span class="note" id="docType"></span></h2>
 <div class="field"><label for="fName">Name <span class="tag" id="tName"></span></label><input id="fName" autocomplete="off"></div>
@@ -158,7 +129,6 @@ td .x{border:0;background:none;color:var(--mute);cursor:pointer;min-height:36px;
 <textarea id="copyArea" hidden style="width:100%;height:120px;margin-top:8px"></textarea>
 <p class="note" style="margin-top:10px">Records stay only in this browser on this phone. Copy them out before clearing browser data.</p>
 </section>
-</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -421,94 +391,8 @@ $('camIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
 $('upIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
 video.addEventListener('click',()=>{if(!video.hidden)$('scanBtn').click()});
 shot.addEventListener('click',()=>{if(video.srcObject){shot.hidden=true;video.hidden=false}});
-/* ---------- Live capture ---------- */
-let mode='live',live=false,caps=[],lastSig=null,wakeLock=null,sessionCount=0;
-const CKEY='idscan.live.v1';
-try{caps=JSON.parse(localStorage.getItem(CKEY)||'[]')}catch(e){caps=[]}
-const storeCaps=()=>{try{localStorage.setItem(CKEY,JSON.stringify(caps))}catch(e){}};
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const sigC=document.createElement('canvas');sigC.width=32;sigC.height=24;
-function frameSig(){const x=sigC.getContext('2d',{willReadFrequently:true});x.drawImage(video,0,0,32,24);const d=x.getImageData(0,0,32,24).data;const g=new Uint8Array(768);for(let i=0;i<768;i++)g[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;return g}
-const sigDiff=(a,b)=>{let t=0;for(let i=0;i<a.length;i++)t+=Math.abs(a[i]-b[i]);return t/a.length};
-const words=t=>new Set(t.toLowerCase().match(/[a-z஀-௿0-9]{3,}/g)||[]);
-const sim=(a,b)=>{let n=0;for(const w of a)if(b.has(w))n++;return n/Math.max(1,Math.min(a.size,b.size))};
-const cleanText=t=>t.split('\n').map(l=>fixLine(l.replace(/\s+/g,' ').trim())).filter(l=>(l.match(/[A-Za-z0-9஀-௿]/g)||[]).length>=3).join('\n');
-const numsOf=t=>[...new Set((t.match(/\d[\d ]{6,18}\d/g)||[]).map(n=>n.replace(/ /g,'')).filter(n=>n.length>=8&&n.length<=16))];
-function addCap(t){
-  const n=numsOf(t),ws=words(t),long=n.filter(x=>x.length>=10);
-  if($('autoSkip').checked)for(const c of caps.slice(0,3)){
-    const cl=c.nums.filter(x=>x.length>=10);
-    const same=long.some(x=>cl.includes(x))||(!long.length&&!cl.length&&sim(ws,words(c.text))>=.75);
-    if(same){if(t.length>c.text.length*1.15){c.text=t;c.nums=[...new Set([...c.nums,...n])];storeCaps();renderCaps()}return}
-  }
-  caps.unshift({at:new Date().toLocaleString('en-IN'),text:t,nums:n});sessionCount++;storeCaps();renderCaps();
-  $('vf').classList.add('flash');setTimeout(()=>$('vf').classList.remove('flash'),350);
-  try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}
-}
-function renderCaps(){
-  $('capCount').textContent=caps.length?'('+caps.length+')':'';
-  $('capList').innerHTML=caps.length?caps.map((c,i)=>`<div class="cap"><div><div class="meta">Page ${caps.length-i} · ${esc(c.at)}</div>${c.nums.length?`<div class="nums">${c.nums.map(esc).join(' · ')}</div>`:''}<pre>${esc(c.text)}</pre></div><button data-i="${i}" aria-label="Delete page">✕</button></div>`).join(''):'<p class="note">Nothing captured yet. Tap Start, then point at each page and hold still for a second or two.</p>';
-}
-$('capList').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;caps.splice(+b.dataset.i,1);storeCaps();renderCaps()});
-async function liveLoop(){
-  const v=$('lang').value,lang=v==='auto'?'eng':v;
-  let w;try{w=await getWorker(lang)}catch(e){stopLive();setP(0,'Could not load the text reader: '+e.message);return}
-  setP(0,'Live: point at each page and hold still for a second.');
-  while(live){
-    if(!video.videoWidth||document.hidden||video.hidden){await sleep(400);continue}
-    const sig=frameSig();const moving=lastSig&&sigDiff(sig,lastSig)>10;lastSig=sig;
-    if(moving){$('liveTxt').textContent='Hold steady…';await sleep(200);continue}
-    $('liveTxt').textContent='Reading…';
-    let data;try{({data}=await w.recognize(prep(video,video.videoWidth,video.videoHeight),{},OUT))}catch(e){await sleep(500);continue}
-    if(!live)break;
-    const t=cleanText(data.text||'');
-    $('lastTxt').textContent=t.split('\n').slice(0,6).join('\n');$('lastTxt').hidden=!t;
-    if(t.replace(/\s/g,'').length>=25)addCap(t);
-    $('liveTxt').textContent='Live · '+sessionCount+' captured';
-    await sleep(150);
-  }
-}
-async function startLive(){
-  if(!stream)await startCam();
-  if(!stream){setP(0,'Camera not available here. Open the app from its GitHub link in Chrome and allow the camera.');return}
-  shot.hidden=true;video.hidden=false;
-  live=true;sessionCount=0;lastSig=null;
-  $('startBtn').hidden=true;$('stopBtn').hidden=false;$('liveBadge').hidden=false;$('liveTxt').textContent='Starting…';
-  try{wakeLock=await navigator.wakeLock?.request('screen')}catch(e){}
-  liveLoop();
-}
-function stopLive(){
-  live=false;$('startBtn').hidden=mode!=='live';$('stopBtn').hidden=true;$('liveBadge').hidden=true;$('lastTxt').hidden=true;
-  try{wakeLock&&wakeLock.release()}catch(e){}wakeLock=null;
-  setP(0,'Stopped. '+sessionCount+' new page'+(sessionCount===1?'':'s')+' captured — see the list below.');
-}
-$('startBtn').onclick=startLive;$('stopBtn').onclick=stopLive;
-const capTable=sep=>{const rows=[...caps].reverse().map((c,i)=>[i+1,c.at,c.nums.join(', '),c.text.split('\n').join(' | ')]);
-  return [['Page','Captured at','Numbers found','Text'],...rows].map(r=>r.map(v=>{v=String(v);return sep===','&&/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v.replace(/\t/g,' ')}).join(sep)).join('\n')};
-$('capCopy').onclick=async()=>{
-  if(!caps.length){$('capMsg').textContent='Nothing to copy yet.';return}
-  const t=capTable('\t');
-  try{await navigator.clipboard.writeText(t);$('capMsg').textContent='Copied '+caps.length+' pages. Paste into Excel or Google Sheets.';$('capArea').hidden=true}
-  catch(e){$('capArea').hidden=false;$('capArea').value=t;$('capArea').select();$('capMsg').textContent='Select all in the box below and copy.'}
-};
-$('capDl').hidden=framed;
-$('capDl').onclick=()=>{const b=new Blob(['﻿'+capTable(',')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='captured-pages.csv';a.click()};
-let capArmed=false;
-$('capWipe').onclick=()=>{if(!capArmed){capArmed=true;$('capWipe').textContent='Tap again to delete all';setTimeout(()=>{capArmed=false;$('capWipe').textContent='Delete all'},3000);return}caps=[];storeCaps();renderCaps();capArmed=false;$('capWipe').textContent='Delete all'};
-function setMode(m){
-  if(live)stopLive();mode=m;
-  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
-  $('liveSec').hidden=m!=='live';$('formSec').hidden=m!=='form';
-  $('startBtn').hidden=m!=='live';$('stopBtn').hidden=true;
-  ['photoBtn','upBtn'].forEach(id=>$(id).hidden=m!=='form');$('scanBtn').hidden=m!=='form'||!stream;
-  $('modeNote').textContent=m==='live'?'Tap Start, show each page for 1–2 seconds, then Stop. English is fastest for live.':'Scan all of one person\'s cards, one after another, then tap Save record.';
-  $('empty').innerHTML=m==='live'?'Tap <b>&nbsp;Start&nbsp;</b> to begin.<br>Show each page for a second or two.':'Tap <b>&nbsp;Take photo&nbsp;</b> to open the camera.<br>Hold the card flat, fill the yellow frame, avoid glare.';
-  setP(0,'');
-  try{localStorage.setItem('idscan.mode',m)}catch(e){}
-}
-document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(b)setMode(b.dataset.m)});
-let savedMode='live';try{savedMode=localStorage.getItem('idscan.mode')||'live'}catch(e){}
-renderCaps();setMode(savedMode);
+let mode='form';
+$('modeNote').textContent='Scan all of one person\'s cards, one after another, then tap Save record.';
 render();startCam();
 // Load the readers in the background so the first scan is quick
 setTimeout(()=>{getWorker('eng',true).then(()=>{if(!busy)setP(0,'Ready to scan.');return getWorker('tam',true)}).catch(()=>{})},300);
