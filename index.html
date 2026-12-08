@@ -1,1 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ID Card Scanner</title>
+<meta name="claude:search" content="A phone scanner that reads ID cards and printed pages with the camera and pulls out the person's name, Aadhaar number and ration card number using on-device text recognition. Fields can be corrected, saved as records and copied as a table. Works like a lens-style text grabber with a yellow scan frame on a dark viewfinder.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a field tool — calm, exact, fast to use one-handed.
+   IDEA: a document scanner's viewfinder with a safety-yellow frame.
+   PICTURE: the live camera / captured page, large, at the top.
+   COLOUR and TYPE: white, black, concrete planes, one safety yellow; Hanken Grotesk.
+   LAYOUT: one column — viewfinder, actions, extracted fields, saved records. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#141414,#efefea);--mute:light-dark(#5d5d58,#a6a6a0);--plane:light-dark(#ebebe7,#262624);--line:light-dark(#d8d8d4,#3a3a37);--y:#ffe600;--ok:light-dark(#11733a,#5fd08c);--warn:light-dark(#9a5b00,#f0b24a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:760px;margin:0 auto;padding:18px max(4vw,14px) 48px}
+h1{font-size:30px;line-height:1.05;margin:0 0 4px;font-weight:700}
+h2{font-size:20px;margin:0 0 10px}
+.note{color:var(--mute);font-size:14px;margin:0}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:46px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--plane);cursor:pointer;font-weight:500}
+.btn.pri{background:var(--y);color:#141414;border-color:#141414;font-weight:700}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+.btn:disabled{opacity:.5;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header style="margin-bottom:14px">
+<h1>ID Card Scanner</h1>
+<p class="note">Point at an Aadhaar card, ration card or form. Text is read on this phone — the photo is not uploaded.</p>
+</header>
 
+<style>
+.vf{position:relative;aspect-ratio:4/3;background:#111;border-radius:14px;overflow:hidden}
+.vf video,.vf img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.vf img{object-fit:contain;background:#111}
+.frame{position:absolute;inset:9% 7%;pointer-events:none}
+.frame i{position:absolute;width:34px;height:34px;border:4px solid var(--y)}
+.frame i:nth-child(1){top:0;left:0;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
+.frame i:nth-child(2){top:0;right:0;border-left:0;border-bottom:0;border-radius:0 8px 0 0}
+.frame i:nth-child(3){bottom:0;left:0;border-right:0;border-top:0;border-radius:0 0 0 8px}
+.frame i:nth-child(4){bottom:0;right:0;border-left:0;border-top:0;border-radius:0 0 8px 0}
+.sweep{position:absolute;left:7%;right:7%;height:3px;background:var(--y);box-shadow:0 0 18px var(--y);top:10%;display:none;animation:sw 1.6s ease-in-out infinite alternate}
+.busy .sweep{display:block}
+@keyframes sw{to{top:88%}}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#cfcfca;padding:24px;font-size:15px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.bar .btn{flex:1 1 140px}
+.prog{height:6px;background:var(--plane);border-radius:4px;margin-top:10px;overflow:hidden}
+.prog b{display:block;height:100%;width:0;background:var(--y);transition:width .2s}
+#status{font-size:14px;color:var(--mute);margin-top:6px;min-height:21px}
+.opts{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:10px;font-size:14px}
+.opts select{min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:16px}
+</style>
+<section>
+<div class="vf" id="vf">
+<video id="video" playsinline muted autoplay hidden></video>
+<img id="shot" alt="Captured page" hidden>
+<div class="empty" id="empty">Tap <b>&nbsp;Take photo&nbsp;</b> to open the camera.<br>Hold the card flat, fill the yellow frame, avoid glare.</div>
+<div class="frame"><i></i><i></i><i></i><i></i></div>
+<div class="sweep"></div>
+</div>
+<div class="bar">
+<button class="btn pri" id="scanBtn" hidden>Scan now</button>
+<button class="btn pri" id="photoBtn">Take photo</button>
+<button class="btn" id="upBtn">Upload image</button>
+<button class="btn" id="camBtn" hidden>Switch camera</button>
+</div>
+<input type="file" id="camIn" accept="image/*" capture="environment" hidden>
+<input type="file" id="upIn" accept="image/*" hidden>
+<div class="prog"><b id="pbar"></b></div>
+<div id="status"></div>
+<div class="opts">
+<label>Language <select id="lang"><option value="eng">English</option><option value="eng+tam">English + Tamil</option></select></label>
+<label><input type="checkbox" id="fillEmpty" checked> Scan more pages into the same person</label>
+</div>
+</section>
+
+<style>
+.card{margin-top:22px;border:1px solid var(--line);border-radius:14px;padding:16px}
+.field{margin-bottom:14px}
+.field label{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);margin-bottom:4px}
+.field input{width:100%;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:18px;letter-spacing:.02em}
+.tag{font-size:13px;white-space:nowrap}
+.tag.ok{color:var(--ok)}.tag.warn{color:var(--warn)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+.chip{display:flex;align-items:center;gap:4px;background:var(--plane);border-radius:10px;padding:4px 4px 4px 10px;font-size:15px}
+.chip button{min-height:36px;border:0;border-radius:8px;background:var(--bg);padding:0 8px;font-size:13px;cursor:pointer}
+details{margin-top:6px;font-size:14px}
+details pre{white-space:pre-wrap;background:var(--plane);padding:10px;border-radius:8px;max-height:260px;overflow:auto;font-size:13px}
+</style>
+<section class="card">
+<h2>Details found</h2>
+<div class="field"><label for="fName">Name <span class="tag" id="tName"></span></label><input id="fName" autocomplete="off"></div>
+<div class="field"><label for="fAad">Aadhaar number <span class="tag" id="tAad"></span></label><input id="fAad" inputmode="numeric" autocomplete="off"></div>
+<div class="field"><label for="fRat">Ration card number <span class="tag" id="tRat"></span></label><input id="fRat" autocomplete="off"></div>
+<div id="otherWrap" hidden><div class="note">Other numbers on the page — tap to use:</div><div class="chips" id="chips"></div></div>
+<div class="bar"><button class="btn pri" id="saveBtn">Save record</button><button class="btn" id="clearBtn">Clear</button></div>
+<details><summary>Text read from the page</summary><pre id="raw">Nothing scanned yet.</pre></details>
+</section>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:500}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+td .x{border:0;background:none;color:var(--mute);cursor:pointer;min-height:36px;font-size:14px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<section class="card">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><h2>Saved records <span id="count" class="note"></span></h2>
+<label class="note"><input type="checkbox" id="mask" checked> Hide Aadhaar digits</label></div>
+<div id="recWrap"></div>
+<div class="bar"><button class="btn" id="copyBtn">Copy table (paste in Excel)</button><button class="btn" id="dlBtn" hidden>Download CSV</button><button class="btn" id="wipeBtn">Delete all</button></div>
+<p class="note" id="copyMsg"></p>
+<textarea id="copyArea" hidden style="width:100%;height:120px;margin-top:8px"></textarea>
+<p class="note" style="margin-top:10px">Records stay only in this browser on this phone. Copy them out before clearing browser data.</p>
+</section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true});
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- Verhoeff check (Aadhaar's built-in checksum) ---------- */
+const D=[[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const P=[[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,7,8,6,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+const verhoeff=s=>{let c=0;const a=[...s].reverse().map(Number);a.forEach((d,i)=>{c=D[c][P[i%8][d]]});return c===0};
+const fmtA=n=>n.replace(/\D/g,'').replace(/(\d{4})(?=\d)/g,'$1 ');
+
+/* ---------- Text parsing ---------- */
+const fixTok=t=>(t.replace(/\D/g,'').length>=2&&/^[\dOoDQIl|!SBZ]+$/.test(t))?t.replace(/[OoDQ]/g,'0').replace(/[Il|!]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2'):t;
+const fixLine=l=>l.split(/(\s+)/).map(fixTok).join('');
+const STOP=/government|india|aadhaar|aadhar|unique|authority|identification|male|female|dob|birth|enrol|address|help|www|uidai|ration|card|family|smart|civil|supplies|ஆண்|பெண்|இந்திய|அரசு|ஆதார்|मेरा|भारत/i;
+const REL=/father|husband|mother|guardian|s\/o|w\/o|d\/o|c\/o|தந்தை|கணவர்|தாய்/i;
+const cleanName=s=>s.replace(/[^A-Za-z஀-௿ .]/g,' ').replace(/\s+/g,' ').trim().replace(/^[.\s]+|[.\s]+$/g,'');
+const looksName=s=>{const c=cleanName(s);const L=(c.match(/[A-Za-z஀-௿]/g)||[]).length;return L>=3&&L/Math.max(1,s.replace(/\s/g,'').length)>.75&&!STOP.test(s)&&c.split(' ').length<=5};
+
+function parse(text){
+  const lines=text.split('\n').map(l=>l.trim()).filter(Boolean).map(fixLine);
+  const out={aad:null,aadSc:0,aadOk:false,rat:null,ratSc:0,name:null,nameSc:0,other:[]};
+  const seen=new Set();
+  const isRation=/ration|family\s*card|smart\s*card|civil\s*supplies|\bPDS\b|குடும்ப|ரேஷன்|உணவுப்|அட்டை|consumer\s*protection/i.test(text);
+  // Aadhaar
+  lines.forEach((l,i)=>{
+    if(/\bVID\b/i.test(l))return;
+    const mm=l.match(/[X×x*]{4}\s?[X×x*]{4}\s?(\d{4})/);
+    if(mm&&!out.aad){out.aad='XXXX XXXX '+mm[1];out.aadSc=1}
+    const re=/(?<!\d[ \-]?)([2-9]\d{3})[ \-]?(\d{4})[ \-]?(\d{4})(?![ \-]?\d)/g;let m;
+    while((m=re.exec(l))){
+      const n=m[1]+m[2]+m[3];seen.add(n);
+      const ok=verhoeff(n);let sc=(ok?3:0)+(/[ \-]/.test(m[0])?1:0);
+      if(/aadha|aadhar|ஆதார்|आधार|\bUID/i.test((lines[i-1]||'')+' '+l))sc+=2;
+      if(sc>out.aadSc||(sc===out.aadSc&&ok&&!out.aadOk)){out.aad=fmtA(n);out.aadSc=sc;out.aadOk=ok}
+    }
+  });
+  if(out.aadSc<3&&isRation){out.aad=out.aad&&out.aad.startsWith('XXXX')?out.aad:null;out.aadSc=out.aad?out.aadSc:0}
+  // Ration card
+  const lab=/(ration|family|smart|ரேஷன்|குடும்ப|\bRC)\s*(card|அட்டை)?\s*(no|number|num|எண்)?\.?/i;
+  lines.forEach((l,i)=>{
+    const m=l.match(lab)||l.match(/(card|அட்டை)\s*(no|number|num|எண்)\.?/i);if(!m||out.ratSc>=3)return;
+    const after=l.slice(m.index+m[0].length)+' '+(lines[i+1]||'');
+    const n=after.match(/[A-Z0-9][A-Z0-9\/\-]{5,22}/gi)?.find(t=>(t.match(/\d/g)||[]).length>=4&&t.replace(/\D/g,'')!==(out.aad||'').replace(/\D/g,''));
+    if(n){out.rat=n.toUpperCase();out.ratSc=3}
+  });
+  const nums=[];
+  lines.forEach(l=>{if(/\bVID\b/i.test(l))return;(l.match(/\b\d{2}\/[A-Z]\/\d{3,}\b|\b\d{2}[A-Z]\d{6,}\b|\d[\d ]{8,18}\d/g)||[]).forEach(t=>{const c=t.replace(/ /g,'');if(c.length>=8&&c.length<=16&&!seen.has(c)&&c!==(out.aad||'').replace(/ /g,''))nums.push(c)})});
+  if(!out.rat&&isRation&&nums.length){out.rat=nums[0];out.ratSc=1}
+  out.other=[...new Set([...nums,...[...seen].filter(n=>fmtA(n)!==out.aad)])].filter(n=>n!==out.rat).slice(0,8);
+  // Name
+  lines.forEach((l,i)=>{
+    if(out.nameSc>=3||REL.test(l))return;
+    const m=l.match(/(?:^|\b)(?:name of (?:the )?head of (?:the )?family|head of (?:the )?family(?:'s)? name|name|பெயர்|head of (?:the )?family|குடும்பத்?\s?தலைவர்(?:\s?பெயர்)?|card\s?holder)\s*[:\-.]?\s*(.*)$/i);
+    if(!m)return;
+    const cand=m[1]&&looksName(m[1])?m[1]:(lines[i+1]&&!REL.test(lines[i+1])&&looksName(lines[i+1])?lines[i+1]:null);
+    if(cand){out.name=cleanName(cand);out.nameSc=3}
+  });
+  if(!out.name){
+    const bi=lines.findIndex(l=>/DOB|D\.O\.B|date of birth|year of birth|\bYOB|பிறந்த|जन्म/i.test(l));
+    if(bi>0)for(let k=bi-1;k>=Math.max(0,bi-3);k--){const l=lines[k];if(looksName(l)&&/[A-Za-z]{3}/.test(l)&&!REL.test(l)){out.name=cleanName(l);out.nameSc=2;break}}
+  }
+  return out;
+}
+
+/* ---------- OCR ---------- */
+let worker=null,workerLang='',busy=false;
+const setP=(p,msg)=>{$('pbar').style.width=Math.round(p*100)+'%';if(msg!=null)$('status').textContent=msg};
+async function getWorker(lang){
+  if(worker&&workerLang===lang)return worker;
+  if(worker){await worker.terminate();worker=null}
+  if(!window.Tesseract)throw new Error('The text reader did not load. Check the internet connection and reload.');
+  setP(0,'Loading the text reader (first time takes a little longer)…');
+  worker=await Tesseract.createWorker(lang.split('+'),1,{logger:m=>{
+    if(m.status==='recognizing text')setP(m.progress,'Reading text… '+Math.round(m.progress*100)+'%');
+    else if(/loading|initializ/.test(m.status))setP(m.progress||0,'Preparing: '+m.status+'…');
+  }});
+  workerLang=lang;return worker;
+}
+function prep(src,w,h){
+  const s=Math.min(2200/Math.max(w,h),Math.max(1,1600/Math.max(w,h)));
+  const c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height),a=d.data;let lo=255,hi=0;const g=new Uint8ClampedArray(a.length/4);
+  for(let i=0;i<g.length;i++){const v=.299*a[i*4]+.587*a[i*4+1]+.114*a[i*4+2];g[i]=v;if(v<lo)lo=v;if(v>hi)hi=v}
+  const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){const v=(g[i]-lo)*r;a[i*4]=a[i*4+1]=a[i*4+2]=v}
+  x.putImageData(d,0,0);return c;
+}
+async function run(canvas){
+  if(busy)return;busy=true;$('vf').classList.add('busy');lock(true);
+  try{
+    const w=await getWorker($('lang').value);
+    const {data}=await w.recognize(canvas);
+    $('raw').textContent=data.text||'(no text found)';
+    apply(parse(data.text||''));
+    setP(1,'Done. Check the details below and correct anything wrong.');
+  }catch(e){setP(0,'Could not read: '+(e&&e.message||e)+' — if this keeps happening, open the app from its web link in Chrome.')}
+  finally{busy=false;$('vf').classList.remove('busy');lock(false)}
+}
+const lock=b=>['scanBtn','photoBtn','upBtn'].forEach(id=>$(id).disabled=b);
+
+/* ---------- Result form ---------- */
+function setField(id,tagId,val,label,cls){
+  const inp=$(id);if(!val)return;
+  if($('fillEmpty').checked&&inp.value.trim())return;
+  inp.value=val;$(tagId).textContent=label;$(tagId).className='tag '+cls;
+}
+function apply(r){
+  setField('fName','tName',r.name,r.nameSc>=3?'from “Name” label':'best guess — check',r.nameSc>=3?'ok':'warn');
+  setField('fAad','tAad',r.aad,r.aad&&r.aad.startsWith('XXXX')?'masked on card':(r.aadOk?'checksum valid ✓':'checksum failed — check digits'),r.aadOk?'ok':'warn');
+  setField('fRat','tRat',r.rat,r.ratSc>=3?'from card-number label':'best guess — check',r.ratSc>=3?'ok':'warn');
+  $('chips').innerHTML=r.other.map(n=>`<span class="chip">${esc(n)}<button data-n="${esc(n)}" data-t="fAad">Aadhaar</button><button data-n="${esc(n)}" data-t="fRat">Ration</button></span>`).join('');
+  $('otherWrap').hidden=!r.other.length;
+}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n;
+  if(b.dataset.t==='fAad'){$('fAad').value=n.length===12?fmtA(n):n;const ok=n.length===12&&verhoeff(n);$('tAad').textContent=ok?'checksum valid ✓':'not a valid Aadhaar checksum';$('tAad').className='tag '+(ok?'ok':'warn')}
+  else{$('fRat').value=n;$('tRat').textContent='picked by you';$('tRat').className='tag ok'}});
+$('fAad').addEventListener('input',()=>{const n=$('fAad').value.replace(/\D/g,'');if(n.length===12){const ok=verhoeff(n);$('tAad').textContent=ok?'checksum valid ✓':'checksum failed — check digits';$('tAad').className='tag '+(ok?'ok':'warn')}else{$('tAad').textContent=n.length?n.length+' of 12 digits':'';$('tAad').className='tag warn'}});
+const clearForm=()=>{['fName','fAad','fRat'].forEach(i=>$(i).value='');['tName','tAad','tRat'].forEach(i=>$(i).textContent='');$('otherWrap').hidden=true};
+$('clearBtn').onclick=clearForm;
+
+/* ---------- Records ---------- */
+const KEY='idscan.records.v1';let recs=[];
+try{recs=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){recs=[]}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(recs))}catch(e){}};
+const maskA=a=>$('mask').checked&&/\d{4}\s?\d{4}\s?\d{4}/.test(a)?'XXXX XXXX '+a.replace(/\D/g,'').slice(-4):a;
+function render(){
+  $('count').textContent=recs.length?'('+recs.length+')':'';
+  $('recWrap').innerHTML=recs.length?`<table class="stack"><thead><tr><th>#</th><th>Name</th><th>Aadhaar</th><th>Ration card</th><th></th></tr></thead><tbody>${recs.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td class="num">${esc(maskA(r.aadhaar))}</td><td class="num">${esc(r.ration)}</td><td><button class="x" data-i="${i}">Remove</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">No records yet. Scan a card, check the details, then tap Save record.</p>';
+}
+$('recWrap').addEventListener('click',e=>{const b=e.target.closest('.x');if(!b)return;recs.splice(+b.dataset.i,1);store();render()});
+$('mask').onchange=render;
+$('saveBtn').onclick=()=>{
+  const r={name:$('fName').value.trim(),aadhaar:$('fAad').value.trim(),ration:$('fRat').value.trim(),at:new Date().toLocaleString('en-IN')};
+  if(!r.name&&!r.aadhaar&&!r.ration){$('status').textContent='Nothing to save yet.';return}
+  const dup=r.aadhaar&&recs.some(x=>x.aadhaar.replace(/\D/g,'')===r.aadhaar.replace(/\D/g,'')&&/\d{12}/.test(r.aadhaar.replace(/\D/g,'')));
+  recs.push(r);store();render();clearForm();$('status').textContent=dup?'Saved — note: this Aadhaar number was already in the list.':'Saved. Scan the next person.';
+};
+const table=sep=>[['S.No','Name','Aadhaar','Ration card','Scanned at'],...recs.map((r,i)=>[i+1,r.name,r.aadhaar,r.ration,r.at])].map(row=>row.map(v=>{v=String(v);return sep===','&&/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(sep)).join('\n');
+$('copyBtn').onclick=async()=>{
+  if(!recs.length){$('copyMsg').textContent='No records to copy.';return}
+  const t=table('\t');
+  try{await navigator.clipboard.writeText(t);$('copyMsg').textContent='Copied '+recs.length+' rows. Paste into Excel or Google Sheets.';$('copyArea').hidden=true}
+  catch(e){$('copyArea').hidden=false;$('copyArea').value=t;$('copyArea').select();$('copyMsg').textContent='Select all in the box below and copy.'}
+};
+const framed=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+$('dlBtn').hidden=framed;
+$('dlBtn').onclick=()=>{const b=new Blob(['﻿'+table(',')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='id-scan-records.csv';a.click()};
+let armed=false;
+$('wipeBtn').onclick=()=>{if(!armed){armed=true;$('wipeBtn').textContent='Tap again to delete all';setTimeout(()=>{armed=false;$('wipeBtn').textContent='Delete all'},3000);return}recs=[];store();render();armed=false;$('wipeBtn').textContent='Delete all'};
+
+/* ---------- Camera & images ---------- */
+const video=$('video'),shot=$('shot');
+function showShot(url){shot.src=url;shot.hidden=false;video.hidden=true;$('empty').hidden=true}
+let stream=null,cams=[],camIdx=-1;
+async function startCam(deviceId){
+  if(!navigator.mediaDevices?.getUserMedia)return;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const v=Object.assign(deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:'environment'}},{width:{ideal:1920},height:{ideal:1080}});
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});
+    video.srcObject=stream;await video.play().catch(()=>{});
+    shot.hidden=true;video.hidden=false;$('empty').hidden=true;$('scanBtn').hidden=false;$('photoBtn').classList.remove('pri');
+    const tr=stream.getVideoTracks()[0];
+    try{const c=tr.getCapabilities?tr.getCapabilities():{};if(c.focusMode&&c.focusMode.includes('continuous'))await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+    tr.onended=()=>{$('status').textContent='Camera stopped. Tap Switch camera to restart it.'};
+    try{cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput')}catch(e){cams=[]}
+    $('camBtn').hidden=false;
+  }catch(e){/* camera not allowed here: Take photo still opens the phone camera */}
+}
+$('camBtn').onclick=()=>{
+  if(cams.length<2){startCam(camIdx>=0&&cams[camIdx]?cams[camIdx].deviceId:undefined);$('status').textContent='Camera restarted.';return}
+  camIdx=(camIdx+1)%cams.length;startCam(cams[camIdx].deviceId);
+  $('status').textContent='Camera '+(camIdx+1)+' of '+cams.length+(cams[camIdx].label?' ('+cams[camIdx].label+')':'')+'. Pick the one that looks sharpest.';
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream&&stream.getVideoTracks()[0]?.readyState!=='live')startCam(camIdx>=0&&cams[camIdx]?cams[camIdx].deviceId:undefined)});
+$('scanBtn').onclick=async()=>{
+  shot.hidden=true;video.hidden=false;
+  if(!video.videoWidth||busy)return;
+  const tr=stream&&stream.getVideoTracks()[0];
+  if(window.ImageCapture&&tr&&tr.readyState==='live'){
+    try{$('status').textContent='Taking a sharp photo…';const b=await new ImageCapture(tr).takePhoto();const im=await createImageBitmap(b);return run(prep(im,im.width,im.height))}catch(e){}
+  }
+  run(prep(video,video.videoWidth,video.videoHeight));
+};
+const fromFile=f=>{if(!f)return;const url=URL.createObjectURL(f);const im=new Image();im.onload=()=>{showShot(url);if(stream)$('status').textContent='Tap the picture to go back to the live camera.';run(prep(im,im.naturalWidth,im.naturalHeight))};im.onerror=()=>setP(0,'Could not open that image.');im.src=url};
+$('photoBtn').onclick=()=>$('camIn').click();
+$('upBtn').onclick=()=>$('upIn').click();
+$('camIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
+$('upIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
+video.addEventListener('click',()=>{if(!video.hidden)$('scanBtn').click()});
+shot.addEventListener('click',()=>{if(video.srcObject){shot.hidden=true;video.hidden=false}});
+$('lang').onchange=()=>{};
+render();startCam();
+window.__parse=parse;
+}
+</script>
+</body>
+</html>
