@@ -78,7 +78,7 @@ button,select,input{font:inherit;color:inherit}
 <div class="prog"><b id="pbar"></b></div>
 <div id="status"></div>
 <div class="opts">
-<label>Language <select id="lang"><option value="eng+tam">English + Tamil</option><option value="eng">English only (faster)</option></select></label>
+<label>Language <select id="lang"><option value="auto">Auto (fastest)</option><option value="eng+tam">English + Tamil (slower)</option><option value="eng">English only</option></select></label>
 <span class="note">Scan all of one person's cards, one after another, then tap Save record.</span>
 </div>
 </section>
@@ -216,21 +216,20 @@ function parse(text){
 }
 
 /* ---------- OCR ---------- */
-let worker=null,workerLang='',busy=false;
+const workers={};let busy=false;
 const setP=(p,msg)=>{$('pbar').style.width=Math.round(p*100)+'%';if(msg!=null)$('status').textContent=msg};
-async function getWorker(lang){
-  if(worker&&workerLang===lang)return worker;
-  if(worker){await worker.terminate();worker=null}
-  if(!window.Tesseract)throw new Error('The text reader did not load. Check the internet connection and reload.');
-  setP(0,'Loading the text reader (first time takes a little longer)…');
-  worker=await Tesseract.createWorker(lang.split('+'),1,{logger:m=>{
-    if(m.status==='recognizing text')setP(m.progress,'Reading text… '+Math.round(m.progress*100)+'%');
-    else if(/loading|initializ/.test(m.status))setP(m.progress||0,'Preparing: '+m.status+'…');
-  }});
-  workerLang=lang;return worker;
+function getWorker(lang,quiet){
+  if(workers[lang])return workers[lang];
+  if(!window.Tesseract)return Promise.reject(new Error('The text reader did not load. Check the internet connection and reload.'));
+  if(!quiet)setP(0,'Loading the text reader (only slow the first time)…');
+  workers[lang]=Tesseract.createWorker(lang.split('+'),1,{logger:m=>{
+    if(busy&&m.status==='recognizing text')setP(m.progress,'Reading… '+Math.round(m.progress*100)+'%');
+  }}).catch(e=>{delete workers[lang];throw e});
+  return workers[lang];
 }
+const OUT={text:true,blocks:false,hocr:false,tsv:false};
 function prep(src,w,h){
-  const s=Math.min(2200/Math.max(w,h),Math.max(1,1600/Math.max(w,h)));
+  const s=Math.min(1600/Math.max(w,h),Math.max(1,1200/Math.max(w,h)));
   const c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);
   const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,c.width,c.height);
   const d=x.getImageData(0,0,c.width,c.height),a=d.data;let lo=255,hi=0;const g=new Uint8ClampedArray(a.length/4);
@@ -242,20 +241,31 @@ function rotate(src,deg){const c=document.createElement('canvas');c.width=src.he
 async function run(canvas){
   if(busy)return;busy=true;$('vf').classList.add('busy');lock(true);
   try{
-    const w=await getWorker($('lang').value);
+    const mode=$('lang').value,main=mode==='auto'?'eng':mode;
+    const w=await getWorker(main);
     let best=null;
     for(const deg of [0,90,270]){
-      if(deg)setP(0,'Nothing clear yet — trying the page turned '+(deg===90?'right':'left')+'…');
-      const {data}=await w.recognize(deg?rotate(canvas,deg):canvas);
+      if(deg)setP(0,'Turning the picture '+(deg===90?'right':'left')+' and reading again…');
+      const img=deg?rotate(canvas,deg):canvas;
+      const {data}=await w.recognize(img,{},OUT);
       const r=parse(data.text||'');
-      const sc=(r.aad?2:0)+(r.rat?2:0)+(r.tid?2:0)+(r.name?1:0)+(data.confidence||0)/100;
-      if(!best||sc>best.sc)best={sc,r,text:data.text||''};
-      if((r.aad||r.rat||r.tid)&&(data.confidence||0)>50)break;
+      const sc=(r.aad?2:0)+(r.rat?2:0)+(r.tid?2:0)+(r.name?1:0);
+      if(!best||sc>best.sc)best={sc,r,img,text:data.text||''};
+      if(r.aad||r.rat||r.tid)break;
+    }
+    // Auto mode: Tamil pass only when a family card's Tamil name is missing
+    if(mode==='auto'&&best.r.type==='ration'&&!best.r.name){
+      setP(.5,'Reading the Tamil name…');
+      const {data}=await (await getWorker('tam')).recognize(best.img,{},OUT);
+      const r2=parse(data.text||'');
+      if(r2.name){best.r.name=r2.name;best.r.nameSc=r2.nameSc}
+      if(!best.r.rat&&r2.rat){best.r.rat=r2.rat;best.r.ratSc=r2.ratSc}
+      best.text+='\n--- Tamil ---\n'+(data.text||'');
     }
     $('raw').textContent=best.text||'(no text found)';
     const msg=apply(best.r);
-    setP(1,msg+' Check the details below, then scan the next card or tap Save record.');
-  }catch(e){setP(0,'Could not read: '+(e&&e.message||e)+' — if this keeps happening, open the app from its web link in Chrome.')}
+    setP(1,msg+' Check the details, then scan the next card or tap Save record.');
+  }catch(e){setP(0,'Could not read: '+(e&&e.message||e)+' — check the internet connection and try again.')}
   finally{busy=false;$('vf').classList.remove('busy');lock(false)}
 }
 const lock=b=>['scanBtn','photoBtn','upBtn'].forEach(id=>$(id).disabled=b);
@@ -370,10 +380,6 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream&&s
 $('scanBtn').onclick=async()=>{
   shot.hidden=true;video.hidden=false;
   if(!video.videoWidth||busy)return;
-  const tr=stream&&stream.getVideoTracks()[0];
-  if(window.ImageCapture&&tr&&tr.readyState==='live'){
-    try{$('status').textContent='Taking a sharp photo…';const b=await new ImageCapture(tr).takePhoto();const im=await createImageBitmap(b);return run(prep(im,im.width,im.height))}catch(e){}
-  }
   run(prep(video,video.videoWidth,video.videoHeight));
 };
 const fromFile=f=>{if(!f)return;const url=URL.createObjectURL(f);const im=new Image();im.onload=()=>{showShot(url);if(stream)$('status').textContent='Tap the picture to go back to the live camera.';run(prep(im,im.naturalWidth,im.naturalHeight))};im.onerror=()=>setP(0,'Could not open that image.');im.src=url};
@@ -383,8 +389,10 @@ $('camIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
 $('upIn').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
 video.addEventListener('click',()=>{if(!video.hidden)$('scanBtn').click()});
 shot.addEventListener('click',()=>{if(video.srcObject){shot.hidden=true;video.hidden=false}});
-$('lang').onchange=()=>{};
 render();startCam();
+// Load the readers in the background so the first scan is quick
+setTimeout(()=>{getWorker('eng',true).then(()=>{if(!busy)setP(0,'Ready to scan.');return getWorker('tam',true)}).catch(()=>{})},300);
+$('lang').onchange=()=>{const v=$('lang').value;getWorker(v==='auto'?'eng':v,true).catch(()=>{})};
 window.__parse=parse;
 }
 </script>
