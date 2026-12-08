@@ -64,12 +64,12 @@ button,select,input{font:inherit;color:inherit}
 <div class="vf" id="vf">
 <video id="video" playsinline muted autoplay hidden></video>
 <img id="shot" alt="Captured page" hidden>
-<div class="empty" id="empty">Tap <b>&nbsp;Take photo&nbsp;</b> to open the camera.<br>Hold the card flat, fill the yellow frame, avoid glare.</div>
+<div class="empty" id="empty"><p style="margin:0">Tap <b>Take photo</b> to open your phone camera.<br>Fill the screen with one card, keep it flat, avoid glare. The text is read as soon as you take the photo.</p></div>
 <div class="frame"><i></i><i></i><i></i><i></i></div>
 <div class="sweep"></div>
 </div>
 <div class="bar">
-<button class="btn pri" id="scanBtn" hidden>Scan now</button>
+<button class="btn" id="scanBtn" hidden>Scan now</button>
 <button class="btn pri" id="photoBtn">Take photo</button>
 <button class="btn" id="upBtn">Upload image</button>
 <button class="btn" id="camBtn" hidden>Switch camera</button>
@@ -231,7 +231,7 @@ function getWorker(lang,quiet){
 }
 const OUT={text:true,blocks:false,hocr:false,tsv:false};
 function prep(src,w,h){
-  const s=Math.min(1600/Math.max(w,h),Math.max(1,1200/Math.max(w,h)));
+  const s=Math.min(2000/Math.max(w,h),Math.max(1,1400/Math.max(w,h)));
   const c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);
   const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,c.width,c.height);
   const d=x.getImageData(0,0,c.width,c.height),a=d.data;let lo=255,hi=0;const g=new Uint8ClampedArray(a.length/4);
@@ -393,7 +393,7 @@ video.addEventListener('click',()=>{if(!video.hidden)$('scanBtn').click()});
 shot.addEventListener('click',()=>{if(video.srcObject){shot.hidden=true;video.hidden=false}});
 let mode='form';
 $('modeNote').textContent='Scan all of one person\'s cards, one after another, then tap Save record.';
-render();startCam();
+render();/* live camera preview removed: phone camera photos are sharper */
 // Load the readers in the background so the first scan is quick
 setTimeout(()=>{getWorker('eng',true).then(()=>{if(!busy)setP(0,'Ready to scan.');return getWorker('tam',true)}).catch(()=>{})},300);
 $('lang').onchange=()=>{const v=$('lang').value;getWorker(v==='auto'?'eng':v,true).catch(()=>{})};
