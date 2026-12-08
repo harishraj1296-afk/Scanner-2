@@ -93,6 +93,8 @@ button,select,input{font:inherit;color:inherit}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
 .chip{display:flex;align-items:center;gap:4px;background:var(--plane);border-radius:10px;padding:4px 4px 4px 10px;font-size:15px}
 .chip button{min-height:36px;border:0;border-radius:8px;background:var(--bg);padding:0 8px;font-size:13px;cursor:pointer}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 46px;gap:6px;margin-bottom:6px}
+.frow .btn{padding:0}
 details{margin-top:6px;font-size:14px}
 details pre{white-space:pre-wrap;background:var(--plane);padding:10px;border-radius:8px;max-height:260px;overflow:auto;font-size:13px}
 </style>
@@ -102,7 +104,7 @@ details pre{white-space:pre-wrap;background:var(--plane);padding:10px;border-rad
 <div class="field"><label for="fAad">Aadhaar number <span class="tag" id="tAad"></span></label><input id="fAad" inputmode="numeric" autocomplete="off"></div>
 <div class="field"><label for="fRat">Ration card number <span class="tag" id="tRat"></span></label><input id="fRat" autocomplete="off"></div>
 <div class="field"><label for="fTid">TAHDCO ID <span class="tag" id="tTid"></span></label><input id="fTid" autocomplete="off"></div>
-<div class="field"><label for="fFam">Family member Aadhaar <span class="tag" id="tFam"></span></label><input id="fFam" autocomplete="off" placeholder="Name – number; Name – number"></div>
+<div class="field"><label>Family members <span class="tag" id="tFam"></span></label><div id="famList"></div><button class="btn" id="famAdd" type="button" style="width:100%">+ Add family member</button></div>
 <div id="otherWrap" hidden><div class="note">Other numbers on the page — tap to use:</div><div class="chips" id="chips"></div></div>
 <div class="bar"><button class="btn pri" id="saveBtn">Save record</button><button class="btn" id="clearBtn">Clear</button></div>
 <details><summary>Text read from the page</summary><pre id="raw">Nothing scanned yet.</pre></details>
@@ -263,14 +265,19 @@ const TYPES={ration:'Ration / family card',aadhaar:'Aadhaar',tahdco:'TAHDCO ID c
 function tag(id,label,cls){$(id).textContent=label;$(id).className='tag '+cls}
 function fill(id,tagId,val,label,cls){const inp=$(id);if(!val||inp.value.trim())return false;inp.value=val;tag(tagId,label,cls);return true}
 const digits=v=>String(v||'').replace(/\D/g,'');
-function addFam(entry,nd){
-  const f=$('fFam');if(nd&&digits(f.value).includes(nd))return false;
-  f.value=(f.value.trim()?f.value.trim()+'; ':'')+entry;tag('tFam','added from scan','ok');return true;
+let fam=[];
+function renderFam(){
+  $('famList').innerHTML=fam.map((f,i)=>`<div class="frow"><input data-i="${i}" data-k="name" value="${esc(f.name)}" placeholder="Name" autocomplete="off"><input data-i="${i}" data-k="aad" value="${esc(f.aad)}" placeholder="Aadhaar no." inputmode="numeric" autocomplete="off"><button class="btn" type="button" data-x="${i}" aria-label="Remove family member">✕</button></div>`).join('');
+  tag('tFam',fam.length?fam.length+' added':'','ok');
 }
+$('famList').addEventListener('input',e=>{const t=e.target;if(t.dataset.k&&fam[+t.dataset.i])fam[+t.dataset.i][t.dataset.k]=t.value});
+$('famList').addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(b){fam.splice(+b.dataset.x,1);renderFam()}});
+$('famAdd').onclick=()=>{fam.push({name:'',aad:''});renderFam();const ins=$('famList').querySelectorAll('input');ins[ins.length-2]?.focus()};
+function addFam(name,aad){const nd=digits(aad);if(nd&&fam.some(f=>digits(f.aad)===nd))return false;fam.push({name:name||'',aad:aad||''});renderFam();return true}
 function apply(r){
   let note='Read as '+TYPES[r.type]+'.';
   $('docType').textContent='· last scan: '+TYPES[r.type];
-  let fam=false;
+  let added=false;
   if(r.aad){
     const cur=digits($('fAad').value),nd=digits(r.aad);
     const aTag=r.aad.startsWith('XXXX')?'masked on card':(r.aadOk?'checksum ✓':'please verify with card');
@@ -278,9 +285,9 @@ function apply(r){
       // holder's own Aadhaar name beats a head-of-family name from the ration card
       if(r.name&&$('fName').dataset.src==='ration'){$('fName').value='';}
     }
-    else if(cur!==nd){fam=addFam((r.name?r.name+' – ':'')+r.aad,nd);if(fam)note='Holder Aadhaar already filled, so this was added as a family member.'}
+    else if(cur!==nd){added=addFam(r.name,r.aad);if(added)note='Holder Aadhaar already filled, so this was added as family member '+fam.length+'.'}
   }
-  if(!fam&&r.name&&fill('fName','tName',r.name,r.nameSc>=3?'from name label':'best guess — check',r.nameSc>=3?'ok':'warn'))$('fName').dataset.src=r.type;
+  if(!added&&r.name&&fill('fName','tName',r.name,r.nameSc>=3?'from name label':'best guess — check',r.nameSc>=3?'ok':'warn'))$('fName').dataset.src=r.type;
   fill('fRat','tRat',r.rat,r.ratSc>=3?'found on card':'best guess — check',r.ratSc>=3?'ok':'warn');
   fill('fTid','tTid',r.tid,'best guess — check','warn');
   const B=(n,t,l)=>`<button data-n="${esc(n)}" data-t="${t}">${l}</button>`;
@@ -290,31 +297,39 @@ function apply(r){
 }
 $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n,t=b.dataset.t;
   if(t==='fAad'){$('fAad').value=n.length===12?fmtA(n):n;const ok=n.length===12&&verhoeff(n);tag('tAad',ok?'checksum ✓':'please verify with card',ok?'ok':'warn')}
-  else if(t==='fFam'){addFam(n.length===12?fmtA(n):n,n)}
+  else if(t==='fFam'){addFam('',n.length===12?fmtA(n):n)}
   else{$(t).value=n;tag(t==='fRat'?'tRat':'tTid','picked by you','ok')}});
 $('fAad').addEventListener('input',()=>{const n=$('fAad').value.replace(/\D/g,'');if(n.length===12){const ok=verhoeff(n);tag('tAad',ok?'checksum ✓':'please verify with card',ok?'ok':'warn')}else tag('tAad',n.length?n.length+' of 12 digits':'','warn')});
-const clearForm=()=>{['fName','fAad','fRat','fTid','fFam'].forEach(i=>$(i).value='');['tName','tAad','tRat','tTid','tFam'].forEach(i=>$(i).textContent='');$('fName').dataset.src='';$('docType').textContent='';$('otherWrap').hidden=true};
+const clearForm=()=>{fam=[];renderFam();['fName','fAad','fRat','fTid'].forEach(i=>$(i).value='');['tName','tAad','tRat','tTid','tFam'].forEach(i=>$(i).textContent='');$('fName').dataset.src='';$('docType').textContent='';$('otherWrap').hidden=true};
 $('clearBtn').onclick=clearForm;
 
 /* ---------- Records ---------- */
 const KEY='idscan.records.v1';let recs=[];
 try{recs=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){recs=[]}
 const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(recs))}catch(e){}};
-const maskF=f=>$('mask').checked?f.replace(/\d{4}\s?\d{4}\s?(\d{4})/g,'XXXX XXXX $1'):f;
+const famOf=r=>Array.isArray(r.family)?r.family:String(r.family||'').split(';').map(x=>x.trim()).filter(Boolean).map(x=>{const m=x.split(' – ');return m.length>1?{name:m[0],aad:m.slice(1).join(' – ')}:{name:'',aad:x}});
+const famCell=r=>famOf(r).map(f=>esc((f.name?f.name+' – ':'')+maskA(f.aad))).join('<br>');
 const maskA=a=>$('mask').checked&&/\d{4}\s?\d{4}\s?\d{4}/.test(a)?'XXXX XXXX '+a.replace(/\D/g,'').slice(-4):a;
 function render(){
   $('count').textContent=recs.length?'('+recs.length+')':'';
-  $('recWrap').innerHTML=recs.length?`<table class="stack"><thead><tr><th>#</th><th>Name</th><th>Aadhaar</th><th>Ration card</th><th>TAHDCO ID</th><th>Family Aadhaar</th><th></th></tr></thead><tbody>${recs.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td class="num">${esc(maskA(r.aadhaar))}</td><td class="num">${esc(r.ration)}</td><td class="num">${esc(r.tahdco||'')}</td><td>${esc(maskF(r.family||''))}</td><td><button class="x" data-i="${i}">Remove</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">No records yet. Scan a card, check the details, then tap Save record.</p>';
+  $('recWrap').innerHTML=recs.length?`<table class="stack"><thead><tr><th>#</th><th>Name</th><th>Aadhaar</th><th>Ration card</th><th>TAHDCO ID</th><th>Family members</th><th></th></tr></thead><tbody>${recs.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td class="num">${esc(maskA(r.aadhaar))}</td><td class="num">${esc(r.ration)}</td><td class="num">${esc(r.tahdco||'')}</td><td>${famCell(r)}</td><td><button class="x" data-i="${i}">Remove</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">No records yet. Scan a card, check the details, then tap Save record.</p>';
 }
 $('recWrap').addEventListener('click',e=>{const b=e.target.closest('.x');if(!b)return;recs.splice(+b.dataset.i,1);store();render()});
 $('mask').onchange=render;
 $('saveBtn').onclick=()=>{
-  const r={name:$('fName').value.trim(),aadhaar:$('fAad').value.trim(),ration:$('fRat').value.trim(),tahdco:$('fTid').value.trim(),family:$('fFam').value.trim(),at:new Date().toLocaleString('en-IN')};
-  if(!r.name&&!r.aadhaar&&!r.ration&&!r.tahdco&&!r.family){$('status').textContent='Nothing to save yet.';return}
+  const r={name:$('fName').value.trim(),aadhaar:$('fAad').value.trim(),ration:$('fRat').value.trim(),tahdco:$('fTid').value.trim(),family:fam.map(f=>({name:f.name.trim(),aad:f.aad.trim()})).filter(f=>f.name||f.aad),at:new Date().toLocaleString('en-IN')};
+  if(!r.name&&!r.aadhaar&&!r.ration&&!r.tahdco&&!r.family.length){$('status').textContent='Nothing to save yet.';return}
   const dup=r.aadhaar&&recs.some(x=>x.aadhaar.replace(/\D/g,'')===r.aadhaar.replace(/\D/g,'')&&/\d{12}/.test(r.aadhaar.replace(/\D/g,'')));
   recs.push(r);store();render();clearForm();$('status').textContent=dup?'Saved — note: this Aadhaar number was already in the list.':'Saved. Scan the next person.';
 };
-const table=sep=>[['S.No','Name','Aadhaar','Ration card','TAHDCO ID','Family member Aadhaar','Scanned at'],...recs.map((r,i)=>[i+1,r.name,r.aadhaar,r.ration,r.tahdco||'',r.family||'',r.at])].map(row=>row.map(v=>{v=String(v);return sep===','&&/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(sep)).join('\n');
+const table=sep=>{
+  const mx=Math.max(0,...recs.map(r=>famOf(r).length));
+  const head=['S.No','Name','Aadhaar','Ration card','TAHDCO ID','No. of family members'];
+  for(let k=1;k<=mx;k++)head.push('Family '+k+' name','Family '+k+' Aadhaar');
+  head.push('Scanned at');
+  const rows=recs.map((r,i)=>{const f=famOf(r);const row=[i+1,r.name,r.aadhaar,r.ration,r.tahdco||'',f.length];for(let k=0;k<mx;k++)row.push(f[k]?.name||'',f[k]?.aad||'');row.push(r.at);return row});
+  return [head,...rows].map(row=>row.map(v=>{v=String(v);return sep===','&&/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(sep)).join('\n');
+};
 $('copyBtn').onclick=async()=>{
   if(!recs.length){$('copyMsg').textContent='No records to copy.';return}
   const t=table('\t');
